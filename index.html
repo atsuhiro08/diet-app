@@ -1,0 +1,417 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Diet">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<title>Diet</title>
+<style>
+  :root {
+    --surface-1:      #fcfcfb;
+    --page:           #f9f9f7;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --grid:           #e1e0d9;
+    --baseline:       #c3c2b7;
+    --border:         rgba(11,11,11,0.10);
+    --series-p:       #2a78d6; /* blue */
+    --series-f:       #1baf7a; /* aqua */
+    --series-c:       #eda100; /* yellow */
+    --good:           #0ca30c;
+    --critical:       #d03b3b;
+    --track:          #eeede8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface-1:      #1a1a19;
+      --page:           #0d0d0d;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --grid:           #2c2c2a;
+      --baseline:       #383835;
+      --border:         rgba(255,255,255,0.10);
+      --series-p:       #3987e5;
+      --series-f:       #199e70;
+      --series-c:       #c98500;
+      --good:           #0ca30c;
+      --critical:       #e66767;
+      --track:          #26261f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--page);
+    color: var(--text-primary);
+    padding: 16px 16px calc(40px + env(safe-area-inset-bottom));
+    max-width: 480px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 15px; font-weight: 600; color: var(--text-secondary); margin: 4px 0 16px; text-align: center; }
+  .card {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+  .hero-num { font-size: 40px; font-weight: 700; line-height: 1.1; }
+  .hero-sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+  .bar-track { height: 10px; border-radius: 6px; background: var(--track); margin-top: 12px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; background: var(--series-p); transition: width .3s; }
+  .bar-fill.over { background: var(--critical); }
+  .pfc-row { display: flex; gap: 10px; margin-top: 14px; }
+  .pfc-item { flex: 1; min-width: 0; }
+  .pfc-label { font-size: 11px; color: var(--text-muted); display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .pfc-track { height: 6px; border-radius: 4px; background: var(--track); overflow: hidden; }
+  .pfc-fill { height: 100%; border-radius: 4px; }
+  .fill-p { background: var(--series-p); }
+  .fill-f { background: var(--series-f); }
+  .fill-c { background: var(--series-c); }
+  .section-title { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 10px; }
+  .meal-row { display: flex; justify-content: space-between; font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--grid); }
+  .meal-row:last-child { border-bottom: none; }
+  .meal-tag { color: var(--text-muted); font-size: 11px; margin-right: 6px; }
+  .empty { color: var(--text-muted); font-size: 13px; padding: 4px 0; }
+  form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .row2 { display: flex; gap: 8px; }
+  .row2 > * { flex: 1; min-width: 0; }
+  input, select {
+    font-size: 15px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--page);
+    color: var(--text-primary);
+    width: 100%;
+  }
+  button {
+    font-size: 15px;
+    font-weight: 600;
+    padding: 12px;
+    border-radius: 10px;
+    border: none;
+    background: var(--series-p);
+    color: #fff;
+    cursor: pointer;
+  }
+  button.secondary {
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    font-weight: 500;
+    padding: 8px;
+    font-size: 13px;
+  }
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row button { flex: 1; }
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .stat { background: var(--page); border-radius: 10px; padding: 10px; }
+  .stat-label { font-size: 11px; color: var(--text-muted); }
+  .stat-value { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; margin-top: 8px; }
+  .badge.good { color: var(--good); background: color-mix(in srgb, var(--good) 15%, transparent); }
+  .badge.critical { color: var(--critical); background: color-mix(in srgb, var(--critical) 15%, transparent); }
+  canvas { width: 100%; height: 160px; display: block; }
+  .legend { display: flex; gap: 14px; font-size: 11px; color: var(--text-secondary); margin-top: 8px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  table.wtab { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  table.wtab th, table.wtab td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--grid); color: var(--text-secondary); }
+  table.wtab th:first-child, table.wtab td:first-child { text-align: left; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text-primary); color: var(--page); padding: 8px 16px; border-radius: 20px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #toast.show { opacity: 0.92; }
+</style>
+
+<h1 id="dateLabel">-</h1>
+
+<div class="card" id="importCard" style="display:none">
+  <div class="section-title">初期データ取り込み</div>
+  <div class="empty">チャット(Claude)でもらった初期データJSONを貼り付けてください。データはこのiPhoneの中にだけ保存されます。</div>
+  <form id="importForm">
+    <textarea id="importText" rows="6" placeholder='{"profile": ..., "weight": ..., "meals": ...}' style="font-size:12px;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--page);color:var(--text-primary);width:100%;font-family:monospace"></textarea>
+    <button type="submit">取り込む</button>
+  </form>
+</div>
+<div id="mainUI">
+
+<div class="card">
+  <div class="hero-num" id="remainKcal">-</div>
+  <div class="hero-sub" id="heroSub">-</div>
+  <div class="bar-track"><div class="bar-fill" id="kcalBar" style="width:0%"></div></div>
+  <div class="pfc-row">
+    <div class="pfc-item">
+      <div class="pfc-label"><span>P</span><span id="pText">-</span></div>
+      <div class="pfc-track"><div class="pfc-fill fill-p" id="pBar" style="width:0%"></div></div>
+    </div>
+    <div class="pfc-item">
+      <div class="pfc-label"><span>F</span><span id="fText">-</span></div>
+      <div class="pfc-track"><div class="pfc-fill fill-f" id="fBar" style="width:0%"></div></div>
+    </div>
+    <div class="pfc-item">
+      <div class="pfc-label"><span>C</span><span id="cText">-</span></div>
+      <div class="pfc-track"><div class="pfc-fill fill-c" id="cBar" style="width:0%"></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title">今日の食事</div>
+  <div id="mealList"><div class="empty">まだ記録がありません</div></div>
+  <form id="eatForm">
+    <select id="mealType">
+      <option value="朝">朝</option>
+      <option value="昼">昼</option>
+      <option value="夜">夜</option>
+      <option value="間食">間食</option>
+    </select>
+    <input id="itemName" placeholder="品目（例: サラダチキン）" required>
+    <div class="row2">
+      <input id="kcalVal" type="number" inputmode="decimal" placeholder="kcal" required>
+      <input id="pVal" type="number" inputmode="decimal" placeholder="P g">
+    </div>
+    <div class="row2">
+      <input id="fVal" type="number" inputmode="decimal" placeholder="F g">
+      <input id="cVal" type="number" inputmode="decimal" placeholder="C g">
+    </div>
+    <div class="btn-row">
+      <button type="submit">記録する</button>
+      <button type="button" class="secondary" id="undoBtn">直前を取消</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="section-title">体重</div>
+  <div class="stat-grid">
+    <div class="stat"><div class="stat-label">直近(7日平均)</div><div class="stat-value" id="ma7Val">-</div></div>
+    <div class="stat"><div class="stat-label">目標まで</div><div class="stat-value" id="toGoVal">-</div></div>
+    <div class="stat"><div class="stat-label">週次ペース</div><div class="stat-value" id="paceVal">-</div></div>
+    <div class="stat"><div class="stat-label">到達予測</div><div class="stat-value" id="projVal">-</div></div>
+  </div>
+  <div id="trackBadge"></div>
+  <canvas id="wchart"></canvas>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--series-p)"></i>7日平均</span>
+    <span><i class="dot" style="background:var(--text-muted)"></i>実測</span>
+    <span><i class="dot" style="background:var(--baseline)"></i>目標体重</span>
+  </div>
+  <button type="button" class="secondary" id="toggleTable" style="margin-top:8px;width:100%">表で見る</button>
+  <div id="wtableWrap" style="display:none"></div>
+  <form id="weighForm">
+    <div class="row2">
+      <input id="kgVal" type="number" inputmode="decimal" step="0.1" placeholder="体重 kg" required>
+      <input id="fatVal" type="number" inputmode="decimal" step="0.1" placeholder="体脂肪% (任意)">
+    </div>
+    <button type="submit">体重を記録</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="section-title">バックアップ</div>
+  <button type="button" class="secondary" id="exportBtn" style="width:100%">データを書き出す（コピー）</button>
+  <textarea id="exportText" rows="4" style="display:none;margin-top:8px;font-size:11px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--page);color:var(--text-primary);width:100%;font-family:monospace" readonly></textarea>
+</div>
+</div><!-- /mainUI -->
+
+<div id="toast"></div>
+
+<script src="app.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let toastTimer;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function renderStatus(s) {
+  $('dateLabel').textContent = s.date;
+  const remain = s.remaining_kcal;
+  $('remainKcal').textContent = (remain >= 0 ? remain : '+' + Math.abs(remain)) + (remain >= 0 ? ' kcal 残り' : ' kcal 超過');
+  $('heroSub').textContent = `${s.consumed_kcal} / ${s.target_kcal} kcal`;
+  const pct = Math.min(100, Math.max(0, (s.consumed_kcal / s.target_kcal) * 100));
+  const bar = $('kcalBar');
+  bar.style.width = pct + '%';
+  bar.classList.toggle('over', remain < 0);
+
+  const pfc = [['p','P'],['f','F'],['c','C']];
+  for (const [k] of pfc) {
+    const cons = s.pfc_consumed[k], tgt = s.pfc_target[k];
+    $(k+'Text').textContent = `${Math.round(cons)}/${tgt}g`;
+    $(k+'Bar').style.width = Math.min(100, (cons/tgt)*100) + '%';
+  }
+
+  const list = $('mealList');
+  if (!s.meals.length) {
+    list.innerHTML = '<div class="empty">まだ記録がありません</div>';
+  } else {
+    list.innerHTML = s.meals.map(m =>
+      `<div class="meal-row"><span><span class="meal-tag">${m.meal}</span>${m.item}</span><span>${m.kcal ?? ''}kcal</span></div>`
+    ).join('');
+  }
+}
+
+function renderProgress(p) {
+  $('ma7Val').textContent = p.latest_ma7 + 'kg';
+  $('toGoVal').textContent = (p.to_go_kg > 0 ? p.to_go_kg : 0) + 'kg';
+  $('paceVal').textContent = p.weekly_pace_kg != null ? p.weekly_pace_kg + 'kg/週' : '-';
+  $('projVal').textContent = p.projected_goal_date || '-';
+
+  const badge = $('trackBadge');
+  if (p.on_track === true) {
+    badge.innerHTML = `<span class="badge good">順調・期限内に到達見込み</span>`;
+  } else if (p.on_track === false) {
+    badge.innerHTML = `<span class="badge critical">このペースだと期限に間に合わない</span>`;
+  } else {
+    badge.innerHTML = '';
+  }
+
+  drawChart(p);
+  const tbody = p.series.map(pt => `<tr><td>${pt.date}</td><td>${pt.kg}</td><td>${pt.ma7}</td></tr>`).join('');
+  $('wtableWrap').innerHTML = `<table class="wtab"><tr><th>日付</th><th>実測</th><th>7日平均</th></tr>${tbody}</table>`;
+}
+
+function drawChart(p) {
+  const canvas = $('wchart');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const W = rect.width, H = 160;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+
+  const cs = getComputedStyle(document.documentElement);
+  const col = (name) => cs.getPropertyValue(name).trim();
+  const series = p.series;
+  if (!series.length) return;
+
+  const pad = { l: 4, r: 4, t: 10, b: 18 };
+  const vals = series.map(d => d.kg).concat(series.map(d => d.ma7)).concat([p.goal_weight]);
+  const min = Math.min(...vals) - 0.5, max = Math.max(...vals) + 0.5;
+  const x = (i) => pad.l + (i / Math.max(1, series.length - 1)) * (W - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * (H - pad.t - pad.b);
+
+  // goal line (baseline, dashed)
+  ctx.strokeStyle = col('--baseline');
+  ctx.setLineDash([4, 4]);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, y(p.goal_weight));
+  ctx.lineTo(W - pad.r, y(p.goal_weight));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // actual dots (muted)
+  ctx.fillStyle = col('--text-muted');
+  series.forEach((d, i) => {
+    ctx.beginPath();
+    ctx.arc(x(i), y(d.kg), 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // ma7 line (bold, series-p)
+  ctx.strokeStyle = col('--series-p');
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  series.forEach((d, i) => {
+    const px = x(i), py = y(d.ma7);
+    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  // date labels (first/last)
+  ctx.fillStyle = col('--text-muted');
+  ctx.font = '10px system-ui';
+  ctx.textAlign = 'left';
+  ctx.fillText(series[0].date.slice(5), pad.l, H - 4);
+  ctx.textAlign = 'right';
+  ctx.fillText(series[series.length - 1].date.slice(5), W - pad.r, H - 4);
+}
+
+function refreshStatus() {
+  renderStatus(computeStatus(getProfile(), getMeals(), todayStr()));
+}
+function refreshProgress() {
+  const weight = getWeight();
+  if (!weight.length) return;
+  renderProgress(computeProgress(getProfile(), weight));
+}
+
+$('eatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    const s = addMeal({
+      meal: $('mealType').value,
+      item: $('itemName').value,
+      kcal: $('kcalVal').value,
+      p: $('pVal').value, f: $('fVal').value, c: $('cVal').value,
+    });
+    renderStatus(s);
+    e.target.reset();
+    toast('記録した');
+  } catch (err) { toast(err.message); }
+});
+
+$('undoBtn').addEventListener('click', () => {
+  try {
+    renderStatus(undoLastMeal());
+    toast('直前の記録を取り消した');
+  } catch (err) { toast(err.message); }
+});
+
+$('weighForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    const p = addWeight({ kg: $('kgVal').value, fat: $('fatVal').value });
+    renderProgress(p);
+    e.target.reset();
+    toast('体重を記録した');
+  } catch (err) { toast(err.message); }
+});
+
+$('toggleTable').addEventListener('click', () => {
+  const w = $('wtableWrap');
+  w.style.display = w.style.display === 'none' ? 'block' : 'none';
+});
+
+window.addEventListener('resize', () => refreshProgress());
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js');
+}
+
+if (!hasProfile()) {
+  $('importCard').style.display = 'block';
+  $('mainUI').style.display = 'none';
+} else {
+  refreshStatus();
+  refreshProgress();
+}
+
+$('importForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    importAll($('importText').value);
+    location.reload();
+  } catch (err) { toast('取り込み失敗: ' + err.message); }
+});
+
+$('exportBtn').addEventListener('click', () => {
+  const json = exportAll();
+  const ta = $('exportText');
+  ta.value = json;
+  ta.style.display = 'block';
+  ta.select();
+  if (navigator.clipboard) navigator.clipboard.writeText(json).then(() => toast('コピーした')).catch(() => toast('下の欄から手動コピーして'));
+});
+</script>
