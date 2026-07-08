@@ -213,7 +213,16 @@
 
 <div class="card">
   <div class="section-title">バックアップ</div>
+  <div id="syncStatus" class="empty" style="margin-bottom:8px">同期: 未設定</div>
   <div class="btn-row">
+    <button type="button" class="secondary" id="syncNowBtn">今すぐ同期</button>
+    <button type="button" class="secondary" id="syncConfBtn">同期設定</button>
+  </div>
+  <form id="syncConfForm" style="display:none">
+    <textarea id="syncConfText" rows="3" placeholder='{"token":"...","gist_id":"..."}' style="font-size:11px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--page);color:var(--text-primary);width:100%;font-family:monospace"></textarea>
+    <button type="submit">保存して同期</button>
+  </form>
+  <div class="btn-row" style="margin-top:8px">
     <button type="button" class="secondary" id="exportBtn">データを書き出す（コピー）</button>
     <button type="button" class="secondary" id="syncBtn">貼り付けで反映（上書き）</button>
   </div>
@@ -366,6 +375,7 @@ $('eatForm').addEventListener('submit', (e) => {
     renderStatus(s);
     e.target.reset();
     toast('記録した');
+    runSync(false);
   } catch (err) { toast(err.message); }
 });
 
@@ -373,6 +383,7 @@ $('undoBtn').addEventListener('click', () => {
   try {
     renderStatus(undoLastMeal());
     toast('直前の記録を取り消した');
+    runSync(false);
   } catch (err) { toast(err.message); }
 });
 
@@ -383,6 +394,7 @@ $('weighForm').addEventListener('submit', (e) => {
     renderProgress(p);
     e.target.reset();
     toast('体重を記録した');
+    runSync(false);
   } catch (err) { toast(err.message); }
 });
 
@@ -404,6 +416,8 @@ if (!hasProfile()) {
   refreshStatus();
   refreshProgress();
 }
+runSync(true);
+window.addEventListener('online', () => runSync(true));
 
 $('importForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -423,6 +437,38 @@ $('syncForm').addEventListener('submit', (e) => {
     importAll($('syncText').value);
     location.reload();
   } catch (err) { toast('反映失敗: ' + err.message); }
+});
+
+function updateSyncLabel(r) {
+  const lbl = $('syncStatus');
+  const time = new Date().toTimeString().slice(0, 5);
+  const map = { unconfigured: '同期: 未設定', offline: '同期: オフライン(復帰時に送る)',
+                pulled: `同期: ✓ ${time} 取り込み`, pushed: `同期: ✓ ${time} 送信`,
+                merged: `同期: ✓ ${time} マージ`, clean: `同期: ✓ ${time} 最新` };
+  lbl.textContent = map[r.state] || `同期: ${r.state}`;
+}
+function runSync(reRender) {
+  syncNow().then((r) => {
+    updateSyncLabel(r);
+    if (reRender && (r.state === 'pulled' || r.state === 'merged')) {
+      if (hasProfile()) { $('importCard').style.display = 'none'; $('mainUI').style.display = 'block'; refreshStatus(); refreshProgress(); }
+    }
+  }).catch((e) => { $('syncStatus').textContent = '同期エラー: ' + e.message; });
+}
+
+$('syncNowBtn').addEventListener('click', () => runSync(true));
+$('syncConfBtn').addEventListener('click', () => {
+  const f = $('syncConfForm');
+  f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+});
+$('syncConfForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    setSyncConf($('syncConfText').value);
+    $('syncConfForm').style.display = 'none';
+    toast('同期設定を保存した');
+    runSync(true);
+  } catch (err) { toast('設定エラー: ' + err.message); }
 });
 
 $('exportBtn').addEventListener('click', () => {

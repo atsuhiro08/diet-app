@@ -7,6 +7,9 @@
 const KEY_PROFILE = "diet_profile";
 const KEY_WEIGHT = "diet_weight";
 const KEY_MEALS = "diet_meals";
+const KEY_SYNC = "diet_sync";        // {token, gist_id}
+const KEY_UPDATED = "diet_updated_at";
+const KEY_DIRTY = "diet_dirty";
 
 function loadJSON(key, fallback) {
   const raw = localStorage.getItem(key);
@@ -22,6 +25,7 @@ function importAll(json) {
   saveJSON(KEY_PROFILE, data.profile);
   saveJSON(KEY_WEIGHT, data.weight || []);
   saveJSON(KEY_MEALS, data.meals || []);
+  touch();
 }
 function exportAll() {
   return JSON.stringify({ profile: getProfile(), weight: getWeight(), meals: getMeals() }, null, 1);
@@ -109,6 +113,7 @@ function addMeal({ meal, item, kcal, p, f, c, date }) {
   const meals = getMeals();
   meals.push({ date: date || todayStr(), meal, item, kcal: Number(kcal), p: p || "", f: f || "", c: c || "" });
   saveJSON(KEY_MEALS, meals);
+  touch();
   return computeStatus(getProfile(), meals, date || todayStr());
 }
 function undoLastMeal(date) {
@@ -119,12 +124,99 @@ function undoLastMeal(date) {
   if (!idx.length) throw new Error(`${d} の食事記録がありません`);
   meals.splice(idx[idx.length - 1], 1);
   saveJSON(KEY_MEALS, meals);
+  touch();
   return computeStatus(getProfile(), meals, d);
 }
 function addWeight({ kg, fat, date }) {
   const weight = getWeight();
   weight.push({ date: date || todayStr(), weight_kg: Number(kg), body_fat: fat || "" });
   saveJSON(KEY_WEIGHT, weight);
+  touch();
   return computeProgress(getProfile(), weight);
 }
 
+
+// ================= Gist同期 =================
+// 非公開Gistを共有ストレージにして、アプリ⇔Claude(チャット側)を双方向同期する。
+// 方針: 基本はupdated_atの新しい方が勝ち(LWW)。両方に変更がある時だけ行の和集合でマージして押し返す。
+function touch() {
+  localStorage.setItem(KEY_UPDATED, new Date().toISOString());
+  localStorage.setItem(KEY_DIRTY, "1");
+}
+function getSyncConf() { return loadJSON(KEY_SYNC, null); }
+function setSyncConf(json) {
+  const c = JSON.parse(json);
+  if (!c.token || !c.gist_id) throw new Error("tokenとgist_idが必要");
+  saveJSON(KEY_SYNC, { token: c.token, gist_id: c.gist_id });
+}
+async function gistGet(conf) {
+  const res = await fetch(`https://api.github.com/gists/${conf.gist_id}`, {
+    headers: { Authorization: `Bearer ${conf.token}`, Accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`gist取得失敗 HTTP ${res.status}`);
+  const g = await res.json();
+  const file = g.files["diet-data.json"];
+  if (!file) throw new Error("diet-data.jsonがGistにない");
+  return JSON.parse(file.truncated ? await (await fetch(file.raw_url)).text() : file.content);
+}
+async function gistPut(conf, data) {
+  const res = await fetch(`https://api.github.com/gists/${conf.gist_id}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${conf.token}`, Accept: "application/vnd.github+json" },
+    body: JSON.stringify({ files: { "diet-data.json": { content: JSON.stringify(data, null, 1) } } }),
+  });
+  if (!res.ok) throw new Error(`gist書込失敗 HTTP ${res.status}`);
+}
+function unionRows(a, b) {
+  const seen = new Set(); const out = [];
+  for (const r of [...(a || []), ...(b || [])]) {
+    const k = JSON.stringify(r);
+    if (!seen.has(k)) { seen.add(k); out.push(r); }
+  }
+  out.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  return out;
+}
+function localDoc() {
+  return { profile: getProfile(), weight: getWeight(), meals: getMeals(),
+           updated_at: localStorage.getItem(KEY_UPDATED) || new Date().toISOString() };
+}
+function adoptDoc(doc) {
+  saveJSON(KEY_PROFILE, doc.profile);
+  saveJSON(KEY_WEIGHT, doc.weight || []);
+  saveJSON(KEY_MEALS, doc.meals || []);
+  localStorage.setItem(KEY_UPDATED, doc.updated_at || new Date().toISOString());
+  localStorage.removeItem(KEY_DIRTY);
+}
+async function syncNow() {
+  const conf = getSyncConf();
+  if (!conf) return { state: "unconfigured" };
+  if (!navigator.onLine) return { state: "offline" };
+  const dirty = localStorage.getItem(KEY_DIRTY) === "1";
+  const localUpd = localStorage.getItem(KEY_UPDATED) || "";
+  const remote = await gistGet(conf);
+  const remoteUpd = (remote && remote.updated_at) || "";
+  if (remoteUpd > localUpd && !dirty) {           // 相手だけ新しい → 取り込む
+    adoptDoc(remote);
+    return { state: "pulled" };
+  }
+  if (remoteUpd > localUpd && dirty) {            // 両方に変更 → マージして押し返す
+    const merged = {
+      profile: remoteUpd > localUpd ? remote.profile : getProfile(),
+      weight: unionRows(getWeight(), remote.weight),
+      meals: unionRows(getMeals(), remote.meals),
+      updated_at: new Date().toISOString(),
+    };
+    adoptDoc(merged);
+    await gistPut(conf, merged);
+    return { state: "merged" };
+  }
+  if (dirty || !remoteUpd) {                      // 自分だけ新しい → 送る
+    const doc = localDoc();
+    doc.updated_at = new Date().toISOString();
+    await gistPut(conf, doc);
+    localStorage.setItem(KEY_UPDATED, doc.updated_at);
+    localStorage.removeItem(KEY_DIRTY);
+    return { state: "pushed" };
+  }
+  return { state: "clean" };
+}
