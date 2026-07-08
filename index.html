@@ -213,8 +213,15 @@
 
 <div class="card">
   <div class="section-title">バックアップ</div>
-  <button type="button" class="secondary" id="exportBtn" style="width:100%">データを書き出す（コピー）</button>
+  <div class="btn-row">
+    <button type="button" class="secondary" id="exportBtn">データを書き出す（コピー）</button>
+    <button type="button" class="secondary" id="syncBtn">貼り付けで反映（上書き）</button>
+  </div>
   <textarea id="exportText" rows="4" style="display:none;margin-top:8px;font-size:11px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--page);color:var(--text-primary);width:100%;font-family:monospace" readonly></textarea>
+  <form id="syncForm" style="display:none">
+    <textarea id="syncText" rows="5" placeholder="ClaudeでもらったJSONを貼り付け" style="font-size:11px;padding:8px;border-radius:10px;border:1px solid var(--border);background:var(--page);color:var(--text-primary);width:100%;font-family:monospace"></textarea>
+    <button type="submit">反映する（全データ上書き）</button>
+  </form>
 </div>
 </div><!-- /mainUI -->
 
@@ -404,6 +411,18 @@ $('importForm').addEventListener('submit', (e) => {
     importAll($('importText').value);
     location.reload();
   } catch (err) { toast('取り込み失敗: ' + err.message); }
+});
+
+$('syncBtn').addEventListener('click', () => {
+  const f = $('syncForm');
+  f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+});
+$('syncForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    importAll($('syncText').value);
+    location.reload();
+  } catch (err) { toast('反映失敗: ' + err.message); }
 });
 
 $('exportBtn').addEventListener('click', () => {

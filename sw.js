@@ -1,6 +1,6 @@
 // オフラインでも起動できるようにアプリ本体をキャッシュする。
 // データはlocalStorage側にあるので、ここはHTML/JS/アイコンのキャッシュだけ担当。
-const CACHE = "dietapp-v2";
+const CACHE = "dietapp-v3";
 const ASSETS = ["./", "./index.html", "./app.js", "./manifest.webmanifest", "./icon-180.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {
