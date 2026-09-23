@@ -22,8 +22,13 @@ function saveJSON(key, val) {
   localStorage.setItem(key, JSON.stringify(val));
 }
 function hasProfile() { return localStorage.getItem(KEY_PROFILE) !== null; }
+// 同期設定のJSONかどうか（貼る箱を間違えても拾えるように判定に使う）
+function looksLikeSyncConf(obj) {
+  return !!(obj && typeof obj === "object" && obj.token && obj.gist_id);
+}
 function importAll(json) {
   const data = JSON.parse(json);
+  if (looksLikeSyncConf(data)) throw new Error("これは同期設定のJSON。下の「同期設定」に貼って");
   if (!data.profile || !data.profile.target_kcal) throw new Error("profileが見つからない/形式が違う");
   saveJSON(KEY_PROFILE, data.profile);
   saveJSON(KEY_WEIGHT, data.weight || []);

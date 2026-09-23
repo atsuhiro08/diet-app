@@ -158,7 +158,7 @@
 
 <div class="card" id="importCard" style="display:none">
   <div class="section-title">初期データ取り込み</div>
-  <div class="empty">チャット(Claude)でもらった初期データJSONを貼り付けてください。データはこのiPhoneの中にだけ保存されます。</div>
+  <div class="empty">Claudeでもらった初期データJSON、または同期設定JSON（token/gist_id）を貼り付けてください。どちらでも受け付けます。データはこのiPhoneの中にだけ保存されます。</div>
   <form id="importForm">
     <textarea id="importText" rows="6" placeholder='{"profile": ..., "weight": ..., "meals": ...}' style="font-size:12px;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--page);color:var(--text-primary);width:100%;font-family:monospace"></textarea>
     <button type="submit">取り込む</button>
@@ -471,8 +471,22 @@ window.addEventListener('online', () => runSync(true));
 
 $('importForm').addEventListener('submit', (e) => {
   e.preventDefault();
+  const text = $('importText').value;
+  // 同期設定のJSONを貼られたら、ここで受けて同期設定として通す（箱の取り違えで詰まらないように）
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) { toast('取り込み失敗: JSONとして読めない'); return; }
+  // app.jsが古いキャッシュでも動くよう、判定はここで完結させる
+  const isSyncConf = !!(parsed && typeof parsed === 'object' && parsed.token && parsed.gist_id);
+  if (isSyncConf) {
+    try {
+      setSyncConf(text);
+      toast('同期設定として保存した。取り込み中…');
+      runSync(true);
+    } catch (err) { toast('同期設定エラー: ' + err.message); }
+    return;
+  }
   try {
-    importAll($('importText').value);
+    importAll(text);
     location.reload();
   } catch (err) { toast('取り込み失敗: ' + err.message); }
 });
