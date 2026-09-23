@@ -7,6 +7,9 @@
 const KEY_PROFILE = "diet_profile";
 const KEY_WEIGHT = "diet_weight";
 const KEY_MEALS = "diet_meals";
+const KEY_PRESETS = "diet_presets";     // ワンタップ登録の品目マスタ（Gist同期する）
+const KEY_USES = "diet_preset_uses";    // {品目名: 使用回数} 並び順用。この端末だけ
+const KEY_AIKEY = "diet_ai_key";        // 写真推定用のAnthropic APIキー。この端末だけ・同期しない
 const KEY_SYNC = "diet_sync";        // {token, gist_id}
 const KEY_UPDATED = "diet_updated_at";
 const KEY_DIRTY = "diet_dirty";
@@ -25,10 +28,11 @@ function importAll(json) {
   saveJSON(KEY_PROFILE, data.profile);
   saveJSON(KEY_WEIGHT, data.weight || []);
   saveJSON(KEY_MEALS, data.meals || []);
+  saveJSON(KEY_PRESETS, data.presets || []);
   touch();
 }
 function exportAll() {
-  return JSON.stringify({ profile: getProfile(), weight: getWeight(), meals: getMeals() }, null, 1);
+  return JSON.stringify({ profile: getProfile(), weight: getWeight(), meals: getMeals(), presets: getPresets() }, null, 1);
 }
 
 function getProfile() { return loadJSON(KEY_PROFILE, null); }
@@ -41,6 +45,12 @@ function todayStr() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 function round2(v) { return Math.round(v * 100) / 100; }
+
+// 時刻から食事区分を決める。diet.py側の既定値と揃える（〜10時=朝, 〜15時=昼, 〜21時=夜, それ以外=間食）
+function guessMeal() {
+  const h = new Date().getHours();
+  return h < 10 ? "朝" : h < 15 ? "昼" : h < 21 ? "夜" : "間食";
+}
 
 // ---- diet.py の _compute_status を移植 ----
 function computeStatus(prof, allMeals, d) {
@@ -110,11 +120,20 @@ function computeProgress(prof, weightRows) {
 
 // ---- 記録操作 ----
 function addMeal({ meal, item, kcal, p, f, c, date }) {
+  return addMeals([{ meal, item, kcal, p, f, c }], date);
+}
+// 複数品目をまとめて1回で保存する（写真推定の結果をそのまま入れる用）
+function addMeals(items, date) {
+  const d = date || todayStr();
   const meals = getMeals();
-  meals.push({ date: date || todayStr(), meal, item, kcal: Number(kcal), p: p || "", f: f || "", c: c || "" });
+  const n = (v) => (v === "" || v == null ? "" : Number(v));  // 空欄は空のまま、数字は数値で持つ
+  for (const it of items) {
+    meals.push({ date: d, meal: it.meal || guessMeal(), item: it.item,
+                 kcal: Number(it.kcal), p: n(it.p), f: n(it.f), c: n(it.c) });
+  }
   saveJSON(KEY_MEALS, meals);
   touch();
-  return computeStatus(getProfile(), meals, date || todayStr());
+  return computeStatus(getProfile(), meals, d);
 }
 function undoLastMeal(date) {
   const d = date || todayStr();
@@ -133,6 +152,156 @@ function addWeight({ kg, fat, date }) {
   saveJSON(KEY_WEIGHT, weight);
   touch();
   return computeProgress(getProfile(), weight);
+}
+
+// ================= ワンタップ登録（プリセット） =================
+// presetsはGist経由でチャット側とも共有する。並び順に使う使用回数だけこの端末に持つ。
+function getPresets() { return loadJSON(KEY_PRESETS, []); }
+function getUses() { return loadJSON(KEY_USES, {}); }
+function bumpUse(name) {
+  const u = getUses();
+  u[name] = (u[name] || 0) + 1;
+  saveJSON(KEY_USES, u);
+}
+function addPreset({ name, kcal, p, f, c }) {
+  if (!name) throw new Error("品目名が空");
+  const list = getPresets().filter((x) => x.name !== name);
+  list.push({ name, kcal: Number(kcal), p: Number(p) || 0, f: Number(f) || 0, c: Number(c) || 0 });
+  saveJSON(KEY_PRESETS, list);
+  touch();
+}
+function removePreset(name) {
+  saveJSON(KEY_PRESETS, getPresets().filter((x) => x.name !== name));
+  touch();
+}
+// 履歴に何度も出てくる品目を、プリセット未登録なら候補として拾う（最後に記録した値を使う）
+function historyCandidates() {
+  const counts = {}, last = {};
+  for (const r of getMeals()) {
+    counts[r.item] = (counts[r.item] || 0) + 1;
+    last[r.item] = r;
+  }
+  const known = new Set(getPresets().map((x) => x.name));
+  return Object.keys(counts)
+    .filter((n) => counts[n] >= 2 && !known.has(n))
+    .sort((a, b) => counts[b] - counts[a])
+    .slice(0, 6)
+    .map((n) => ({ name: n, kcal: Number(last[n].kcal), p: Number(last[n].p) || 0,
+                   f: Number(last[n].f) || 0, c: Number(last[n].c) || 0, fromHistory: true }));
+}
+// 表示順: よく押した順 → 登録順。履歴候補は末尾。
+function chipList() {
+  const uses = getUses();
+  const presets = getPresets().slice().sort((a, b) => (uses[b.name] || 0) - (uses[a.name] || 0));
+  return presets.concat(historyCandidates());
+}
+
+// ================= 写真からkcal推定 =================
+// Anthropic Messages APIをブラウザから直接叩く（bring-your-own-key）。
+// キーはこの端末のlocalStorageにだけ置き、Gistにもリポジトリにも出さない。
+const AI_MODEL = "claude-opus-5";
+const AI_SCHEMA = {
+  type: "object",
+  properties: {
+    items: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          item: { type: "string", description: "品目名と量。例: カツ丼(並), 白米180g" },
+          kcal: { type: "number" },
+          p: { type: "number", description: "タンパク質g" },
+          f: { type: "number", description: "脂質g" },
+          c: { type: "number", description: "炭水化物g" },
+        },
+        required: ["item", "kcal", "p", "f", "c"],
+        additionalProperties: false,
+      },
+    },
+    meal: { type: "string", enum: ["朝", "昼", "夜", "間食"] },
+    note: { type: "string", description: "読み取りに迷った点。無ければ空文字" },
+  },
+  required: ["items", "meal", "note"],
+  additionalProperties: false,
+};
+const AI_SYSTEM = [
+  "あなたは日本の食事写真からカロリーとPFCを推定する栄養士です。",
+  "ルール:",
+  "1. パッケージや栄養成分表示、商品名が写っていればその公称値を最優先する。",
+  "2. 品目は分けて出す（丼と味噌汁と漬物は3行）。1皿で完結する料理は1行でよい。",
+  "3. 量の手がかり（器のサイズ、皿数、盛り）を使う。わからなければ一般的な1人前で推定する。",
+  "4. 数値は日本食品標準成分表2020の水準に合わせる。四捨五入して整数〜小数1桁。",
+  "5. 本人が食べた分だけ数える。取り分け皿があればそれを基準にする。",
+  "6. 酒は必ず計上する。ゼロカロリー飲料・サプリ・水・ブラックコーヒーは items に入れない。",
+  "7. mealは指定された現在時刻から妥当な区分を選ぶ。",
+  "8. 迷った点があればnoteに1文で書く（「丼は並と見た」等）。断定できるなら空文字。",
+].join("\n");
+
+function getAiKey() { return localStorage.getItem(KEY_AIKEY) || ""; }
+function setAiKey(k) {
+  const v = (k || "").trim();
+  if (!v) { localStorage.removeItem(KEY_AIKEY); return; }
+  if (!v.startsWith("sk-ant-")) throw new Error("Anthropic APIキーの形式じゃない");
+  localStorage.setItem(KEY_AIKEY, v);
+}
+
+// 長辺1024pxのJPEGに落としてbase64で返す（通信量とトークンを抑える）
+async function fileToBase64Jpeg(file, maxSide = 1024) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const w = Math.round(bitmap.width * scale), h = Math.round(bitmap.height * scale);
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, w, h);
+  bitmap.close?.();
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+  return dataUrl.slice(dataUrl.indexOf(",") + 1);
+}
+
+async function estimateFromImage(file) {
+  const key = getAiKey();
+  if (!key) throw new Error("先に「写真推定の設定」でAPIキーを入れて");
+  if (!navigator.onLine) throw new Error("オフラインだと写真推定は使えない");
+  const b64 = await fileToBase64Jpeg(file);
+  const now = new Date();
+  const hint = `現在時刻: ${now.getHours()}時${String(now.getMinutes()).padStart(2, "0")}分`;
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({
+      model: AI_MODEL,
+      max_tokens: 2000,
+      system: AI_SYSTEM,
+      output_config: { effort: "medium", format: { type: "json_schema", schema: AI_SCHEMA } },
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: b64 } },
+          { type: "text", text: `${hint}\nこの食事を推定して。` },
+        ],
+      }],
+    }),
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try { const e = await res.json(); detail = e?.error?.message || detail; } catch (_) {}
+    if (res.status === 401) detail = "APIキーが無効";
+    if (res.status === 429) detail = "レート制限。少し待って";
+    throw new Error(`推定失敗: ${detail}`);
+  }
+  const msg = await res.json();
+  if (msg.stop_reason === "refusal") throw new Error("推定できない画像だった");
+  const text = (msg.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  if (!text) throw new Error("推定結果が空。撮り直して");
+  const out = JSON.parse(text);
+  if (!out.items || !out.items.length) throw new Error("食べ物が見つからなかった");
+  return out;
 }
 
 
@@ -176,14 +345,24 @@ function unionRows(a, b) {
   out.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
   return out;
 }
+// プリセットは日付を持たないので名前で寄せる（同名は自分側を残す）
+function unionPresets(mine, theirs) {
+  const out = [], seen = new Set();
+  for (const r of [...(mine || []), ...(theirs || [])]) {
+    if (!r || !r.name || seen.has(r.name)) continue;
+    seen.add(r.name); out.push(r);
+  }
+  return out;
+}
 function localDoc() {
-  return { profile: getProfile(), weight: getWeight(), meals: getMeals(),
+  return { profile: getProfile(), weight: getWeight(), meals: getMeals(), presets: getPresets(),
            updated_at: localStorage.getItem(KEY_UPDATED) || new Date().toISOString() };
 }
 function adoptDoc(doc) {
   saveJSON(KEY_PROFILE, doc.profile);
   saveJSON(KEY_WEIGHT, doc.weight || []);
   saveJSON(KEY_MEALS, doc.meals || []);
+  saveJSON(KEY_PRESETS, doc.presets || []);
   localStorage.setItem(KEY_UPDATED, doc.updated_at || new Date().toISOString());
   localStorage.removeItem(KEY_DIRTY);
 }
@@ -204,6 +383,7 @@ async function syncNow() {
       profile: remoteUpd > localUpd ? remote.profile : getProfile(),
       weight: unionRows(getWeight(), remote.weight),
       meals: unionRows(getMeals(), remote.meals),
+      presets: unionPresets(getPresets(), remote.presets),
       updated_at: new Date().toISOString(),
     };
     adoptDoc(merged);

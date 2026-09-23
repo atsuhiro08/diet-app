@@ -77,6 +77,33 @@
   .meal-row:last-child { border-bottom: none; }
   .meal-tag { color: var(--text-muted); font-size: 11px; margin-right: 6px; }
   .empty { color: var(--text-muted); font-size: 13px; padding: 4px 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+  .chip {
+    border: 1px solid var(--border); background: var(--page); color: var(--text-primary);
+    border-radius: 999px; padding: 7px 11px; font-size: 13px; font-weight: 500;
+    line-height: 1.2; cursor: pointer;
+  }
+  .chip small { color: var(--text-muted); font-size: 11px; margin-left: 5px; font-weight: 400; }
+  .chip.hist { border-style: dashed; }
+  .chips.editing .chip { border-color: var(--critical); color: var(--critical); }
+  .chips.editing .chip small { color: var(--critical); }
+  .link-btn {
+    background: none; border: none; padding: 0; font-size: 12px; font-weight: 500;
+    color: var(--series-p); cursor: pointer; width: auto;
+  }
+  .row-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .photo-label {
+    display: block; text-align: center; font-size: 15px; font-weight: 600; padding: 12px;
+    border-radius: 10px; background: var(--series-p); color: #fff; cursor: pointer; margin-top: 4px;
+  }
+  .photo-label.busy { opacity: .55; }
+  .ai-item { border-bottom: 1px solid var(--grid); padding: 8px 0; }
+  .ai-item:last-child { border-bottom: none; }
+  .ai-top { display: flex; gap: 8px; align-items: center; }
+  .ai-top input[type=checkbox] { width: 20px; height: 20px; flex: none; }
+  .ai-nums { display: flex; gap: 6px; margin-top: 6px; }
+  .ai-nums input { font-size: 13px; padding: 7px 8px; }
+  .ai-note { font-size: 12px; color: var(--text-muted); margin: 8px 0 2px; }
   form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
   .row2 { display: flex; gap: 8px; }
   .row2 > * { flex: 1; min-width: 0; }
@@ -162,6 +189,18 @@
 <div class="card">
   <div class="section-title">今日の食事</div>
   <div id="mealList"><div class="empty">まだ記録がありません</div></div>
+
+  <div class="row-head" style="margin-top:16px">
+    <div class="section-title" style="margin:0">ワンタップ</div>
+    <button type="button" class="link-btn" id="chipEditBtn">編集</button>
+  </div>
+  <div class="chips" id="chips"></div>
+
+  <label class="photo-label" id="photoLabel">写真から記録
+    <input type="file" id="photoInput" accept="image/*" hidden>
+  </label>
+  <div id="aiPanel" style="display:none;margin-top:12px"></div>
+
   <form id="eatForm">
     <select id="mealType">
       <option value="朝">朝</option>
@@ -182,6 +221,7 @@
       <button type="submit">記録する</button>
       <button type="button" class="secondary" id="undoBtn">直前を取消</button>
     </div>
+    <button type="button" class="secondary" id="savePresetBtn">この内容をワンタップに登録</button>
   </form>
 </div>
 
@@ -212,7 +252,15 @@
 </div>
 
 <div class="card">
-  <div class="section-title">バックアップ</div>
+  <div class="section-title">設定・バックアップ</div>
+  <div id="aiStatus" class="empty" style="margin-bottom:8px">写真推定: 未設定</div>
+  <button type="button" class="secondary" id="aiConfBtn" style="width:100%">写真推定の設定</button>
+  <form id="aiConfForm" style="display:none">
+    <div class="empty" style="padding:0">console.anthropic.com で作ったAPIキーを入れる。このiPhoneの中だけに保存され、Gistにも送られない。空で保存すると削除。</div>
+    <input id="aiKeyInput" type="password" placeholder="sk-ant-..." autocomplete="off">
+    <button type="submit">保存</button>
+  </form>
+  <div style="height:12px"></div>
   <div id="syncStatus" class="empty" style="margin-bottom:8px">同期: 未設定</div>
   <div class="btn-row">
     <button type="button" class="secondary" id="syncNowBtn">今すぐ同期</button>
@@ -451,7 +499,7 @@ function runSync(reRender) {
   syncNow().then((r) => {
     updateSyncLabel(r);
     if (reRender && (r.state === 'pulled' || r.state === 'merged')) {
-      if (hasProfile()) { $('importCard').style.display = 'none'; $('mainUI').style.display = 'block'; refreshStatus(); refreshProgress(); }
+      if (hasProfile()) { $('importCard').style.display = 'none'; $('mainUI').style.display = 'block'; refreshStatus(); refreshProgress(); renderChips(); }
     }
   }).catch((e) => { $('syncStatus').textContent = '同期エラー: ' + e.message; });
 }
@@ -479,4 +527,150 @@ $('exportBtn').addEventListener('click', () => {
   ta.select();
   if (navigator.clipboard) navigator.clipboard.writeText(json).then(() => toast('コピーした')).catch(() => toast('下の欄から手動コピーして'));
 });
+
+// ================= ワンタップ =================
+let chipEditing = false;
+
+function escapeHtml(t) {
+  return String(t).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function renderChips() {
+  const box = $('chips');
+  const list = chipList();
+  if (!list.length) {
+    box.innerHTML = '<div class="empty">まだ登録がありません。下の手入力から「ワンタップに登録」で増やせる</div>';
+    return;
+  }
+  box.classList.toggle('editing', chipEditing);
+  box.innerHTML = list.map((x, i) =>
+    `<button type="button" class="chip${x.fromHistory ? ' hist' : ''}" data-i="${i}">` +
+    `${escapeHtml(x.name)}<small>${Math.round(x.kcal)}</small></button>`
+  ).join('');
+  box.querySelectorAll('.chip').forEach((el) => {
+    el.addEventListener('click', () => onChip(list[Number(el.dataset.i)]));
+  });
+}
+
+function onChip(x) {
+  if (chipEditing) {
+    if (x.fromHistory) { toast('履歴からの候補なので消せない'); return; }
+    if (!confirm(`「${x.name}」をワンタップから外す？`)) return;
+    removePreset(x.name);
+    renderChips();
+    toast('外した');
+    runSync(false);
+    return;
+  }
+  try {
+    renderStatus(addMeals([{ item: x.name, kcal: x.kcal, p: x.p, f: x.f, c: x.c }]));
+    bumpUse(x.name);
+    if (x.fromHistory) addPreset(x);   // 履歴候補を押したら正式なプリセットに昇格させる
+    renderChips();
+    toast(`${x.name} を${guessMeal()}に記録`);
+    runSync(false);
+  } catch (err) { toast(err.message); }
+}
+
+$('chipEditBtn').addEventListener('click', () => {
+  chipEditing = !chipEditing;
+  $('chipEditBtn').textContent = chipEditing ? '完了' : '編集';
+  renderChips();
+});
+
+$('savePresetBtn').addEventListener('click', () => {
+  try {
+    addPreset({ name: $('itemName').value.trim(), kcal: $('kcalVal').value,
+                p: $('pVal').value, f: $('fVal').value, c: $('cVal').value });
+    renderChips();
+    toast('ワンタップに登録した');
+    runSync(false);
+  } catch (err) { toast(err.message); }
+});
+
+// ================= 写真から記録 =================
+$('photoInput').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const label = $('photoLabel');
+  label.classList.add('busy');
+  label.firstChild.textContent = '推定中…';
+  $('aiPanel').style.display = 'none';
+  try {
+    renderAiPanel(await estimateFromImage(file));
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    label.classList.remove('busy');
+    label.firstChild.textContent = '写真から記録';
+  }
+});
+
+function renderAiPanel(out) {
+  const panel = $('aiPanel');
+  const opts = ['朝','昼','夜','間食']
+    .map((m) => `<option value="${m}"${m === out.meal ? ' selected' : ''}>${m}</option>`).join('');
+  panel.innerHTML =
+    `<div class="section-title">写真の推定（直してから記録できる）</div>` +
+    `<select id="aiMeal">${opts}</select>` +
+    out.items.map((it, i) => `
+      <div class="ai-item">
+        <div class="ai-top">
+          <input type="checkbox" id="aiOn${i}" checked>
+          <input id="aiName${i}" value="${escapeHtml(it.item)}">
+        </div>
+        <div class="ai-nums">
+          <input id="aiKcal${i}" type="number" inputmode="decimal" value="${it.kcal}" aria-label="kcal">
+          <input id="aiP${i}" type="number" inputmode="decimal" value="${it.p}" aria-label="P">
+          <input id="aiF${i}" type="number" inputmode="decimal" value="${it.f}" aria-label="F">
+          <input id="aiC${i}" type="number" inputmode="decimal" value="${it.c}" aria-label="C">
+        </div>
+      </div>`).join('') +
+    (out.note ? `<div class="ai-note">${escapeHtml(out.note)}</div>` : '') +
+    `<div class="btn-row" style="margin-top:10px">
+       <button type="button" id="aiSaveBtn">記録する</button>
+       <button type="button" class="secondary" id="aiCancelBtn">やめる</button>
+     </div>`;
+  panel.style.display = 'block';
+
+  $('aiCancelBtn').addEventListener('click', () => { panel.style.display = 'none'; });
+  $('aiSaveBtn').addEventListener('click', () => {
+    const meal = $('aiMeal').value;
+    const picked = out.items.map((_, i) => i).filter((i) => $('aiOn' + i).checked).map((i) => ({
+      meal, item: $('aiName' + i).value.trim() || '(不明)',
+      kcal: $('aiKcal' + i).value, p: $('aiP' + i).value, f: $('aiF' + i).value, c: $('aiC' + i).value,
+    }));
+    if (!picked.length) { toast('1つも選ばれてない'); return; }
+    try {
+      renderStatus(addMeals(picked));
+      panel.style.display = 'none';
+      toast(`${picked.length}件を${meal}に記録`);
+      runSync(false);
+    } catch (err) { toast(err.message); }
+  });
+}
+
+// ================= 写真推定の設定 =================
+function renderAiStatus() {
+  $('aiStatus').textContent = getAiKey() ? '写真推定: 設定済み' : '写真推定: 未設定（APIキーが必要）';
+}
+$('aiConfBtn').addEventListener('click', () => {
+  const f = $('aiConfForm');
+  f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+});
+$('aiConfForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    setAiKey($('aiKeyInput').value);
+    $('aiKeyInput').value = '';
+    $('aiConfForm').style.display = 'none';
+    renderAiStatus();
+    toast(getAiKey() ? 'APIキーを保存した' : 'APIキーを消した');
+  } catch (err) { toast(err.message); }
+});
+
+// 初期描画はこのブロックの宣言が全部済んでから（chipEditingのTDZを踏まないため）
+if (hasProfile()) renderChips();
+renderAiStatus();
 </script>
